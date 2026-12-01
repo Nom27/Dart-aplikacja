@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111318" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Dart BLE Scorer</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #111318;
+      color: #f3f4f6;
+      margin: 0;
+      padding: 20px;
+      text-align: center;
+    }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: 0;
+      border-radius: 10px;
+      padding: 14px 22px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .score {
+      font-size: 64px;
+      font-weight: 700;
+      margin: 24px 0 8px;
+    }
+    .last {
+      font-size: 20px;
+      color: #9ca3af;
+    }
+    .status {
+      margin-top: 16px;
+      font-size: 14px;
+      color: #a3e635;
+    }
+  </style>
+</head>
+<body>
+  <button id="connectBtn">Połącz przez Bluetooth</button>
+  <div id="status" class="status">Rozłączono (działa offline po zainstalowaniu)</div>
+  <div id="score" class="score">501</div>
+  <div id="last" class="last">Ostatni rzut: brak</div>
+
+  <script>
+    const SERVICE_UUID = "12345678-1234-5678-1234-56789abcdef0";
+    const CHAR_UUID    = "12345678-1234-5678-1234-56789abcdef1";
+
+    let remaining = 501;
+    let charRef = null;
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js");
+    }
+
+    const statusEl = document.getElementById("status");
+    const scoreEl  = document.getElementById("score");
+    const lastEl   = document.getElementById("last");
+
+    function handlePayload(text) {
+      try {
+        const data = JSON.parse(text);
+        if (data.type === "reset") {
+          remaining = data.start_score ?? 501;
+          scoreEl.textContent = remaining;
+          lastEl.textContent = "Nowa runda";
+          return;
+        }
+        if (typeof data.points === "number") {
+          remaining = Math.max(0, remaining - data.points);
+          scoreEl.textContent = remaining;
+          lastEl.textContent = `Ostatni rzut: ${data.region ?? "?"} (${data.points} pkt)`;
+        }
+      } catch {
+        lastEl.textContent = `Odebrano: ${text}`;
+      }
+    }
+
+    document.getElementById("connectBtn").addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        statusEl.textContent = "Przeglądarka nie obsługuje Web Bluetooth (użyj Chrome na Androidzie).";
+        return;
+      }
+      try {
+        statusEl.textContent = "Szukam Raspberry Pi...";
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }]
+        });
+        device.addEventListener("gattserverdisconnected", () => {
+          statusEl.textContent = "Rozłączono z Raspberry Pi";
+        });
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        charRef = await service.getCharacteristic(CHAR_UUID);
+
+        await charRef.startNotifications();
+        charRef.addEventListener("characteristicvaluechanged", (event) => {
+          const decoded = new TextDecoder("utf-8").decode(event.target.value);
+          handlePayload(decoded);
+        });
+
+        statusEl.textContent = `Połączono z: ${device.name || "Raspberry Pi"}`;
+      } catch (err) {
+        statusEl.textContent = `Błąd połączenia: ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
